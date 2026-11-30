@@ -162,20 +162,27 @@ function convertUnit(val, fromSym, toUnit) {
   return (val * fromUnit.scale) / toUnit.scale;
 }
 
-function formatNumber(n) {
+function clampPrecision(precision) {
+  if (precision === undefined || precision === null || isNaN(precision)) return 6;
+  return Math.min(Math.max(Math.round(Number(precision)), 0), 10);
+}
+
+function formatNumber(n, precision) {
   if (!isFinite(n)) return String(n);
+  var prec = clampPrecision(precision);
   if (Math.abs(n) < 1e-12) n = 0;
   var absVal = Math.abs(n);
   var s;
   if (absVal !== 0 && (absVal >= 1e12 || absVal < 1e-6)) {
-    s = Number(n.toPrecision(6)).toString();
+    s = Number(n.toPrecision(Math.max(prec, 1))).toString();
   } else {
-    s = n.toFixed(6).replace(/(\.\d*?[1-9])0+$/, "$1").replace(/\.0+$/, "");
+    s = n.toFixed(prec);
+    if (prec > 0) s = s.replace(/(\.\d*?[1-9])0+$/, "$1").replace(/\.0+$/, "");
   }
   return s === "-0" ? "0" : s;
 }
 
-function formatValue(v) {
+function formatValue(v, precision) {
   if (v.base && v.base !== "dec") {
     var iv = Math.round(v.number);
     var neg = iv < 0;
@@ -184,14 +191,14 @@ function formatValue(v) {
     var radix = v.base === "hex" ? 16 : (v.base === "bin" ? 2 : 8);
     return (neg ? "-" : "") + prefix + absInt.toString(radix);
   }
-  if (v.isPercent) return formatNumber(v.number * 100) + "%";
+  if (v.isPercent) return formatNumber(v.number * 100, precision) + "%";
   if (v.currency) {
     var negC = v.number < 0 && Math.abs(v.number) >= 1e-12;
-    var numStr = formatNumber(negC ? -v.number : v.number);
+    var numStr = formatNumber(negC ? -v.number : v.number, precision);
     if (v.currency === "kr") return (negC ? "-" : "") + numStr + " kr";
     return (negC ? "-" : "") + v.currency + numStr;
   }
-  var out = formatNumber(v.number);
+  var out = formatNumber(v.number, precision);
   if (v.unit) out += " " + v.unit.sym;
   return out;
 }
@@ -623,18 +630,22 @@ function looksLikeNote(trimmed, env) {
   return true;
 }
 
-function evaluate(text) {
-  var rawLines = String(text || "").replace(/\r\n/g, "\n").split("\n");
+function evaluate(text, precision) {
+  var prec = clampPrecision(precision);
+  var normalized = String(text || "").replace(/\r\n/g, "\n");
+  var rawLines = normalized.split("\n");
   var env = {};
   var vars = {};
   var blockValues = [];
   var prevValue = null;
   var linesOut = [];
   var hasErrors = false;
+  var charOffset = 0;
 
   for (var i = 0; i < rawLines.length; i++) {
-    var trimmed = rawLines[i].trim();
-    var entry = { line: i + 1, kind: "empty" };
+    var raw = rawLines[i];
+    var trimmed = raw.trim();
+    var entry = { line: i + 1, charOffset: charOffset, kind: "empty" };
     if (trimmed === "") {
       blockValues = [];
     } else if (trimmed.charAt(0) === "#") {
@@ -643,7 +654,7 @@ function evaluate(text) {
     } else if (trimmed.slice(0, 2) === "//") {
       entry.kind = "comment";
     } else {
-      var body = stripInlineComment(rawLines[i]).trim();
+      var body = stripInlineComment(raw).trim();
       if (body === "") {
         entry.kind = "comment";
       } else {
@@ -653,7 +664,7 @@ function evaluate(text) {
           entry.variable = varName;
           try {
             var valA = parseTokens(tokenize(am[2].trim()), env, blockValues, prevValue);
-            var formattedA = formatValue(valA);
+            var formattedA = formatValue(valA, prec);
             entry.kind = "assignment";
             entry.result = formattedA;
             env[varName] = valA;
@@ -671,7 +682,7 @@ function evaluate(text) {
           try {
             var valE = parseTokens(tokenize(body), env, blockValues, prevValue);
             entry.kind = "expression";
-            entry.result = formatValue(valE);
+            entry.result = formatValue(valE, prec);
             prevValue = valE;
             blockValues.push(valE);
           } catch (eE) {
@@ -683,6 +694,21 @@ function evaluate(text) {
       }
     }
     linesOut.push(entry);
+    charOffset += raw.length + 1;
   }
   return { ok: !hasErrors, lines: linesOut, variables: vars };
+}
+
+function formatSheetWithResults(text, precision) {
+  var normalized = String(text || "").replace(/\r\n/g, "\n");
+  var rawLines = normalized.split("\n");
+  var res = evaluate(normalized, precision);
+  var out = [];
+  for (var i = 0; i < rawLines.length; i++) {
+    var line = rawLines[i];
+    if (i < res.lines.length && res.lines[i].result)
+      line += "  // " + res.lines[i].result;
+    out.push(line);
+  }
+  return out.join("\n");
 }

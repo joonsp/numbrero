@@ -2,8 +2,12 @@
   "title": "Numbrero",
   "openApp": "Avaa sovellus",
   "getApp": "Hae täysi sovellus",
-  "placeholder": "apples = 3\noranges = 5\nfruits = apples + oranges",
+  "copyAll": "Kopioi kaikki",
   "copied": "Kopioitu",
+  "copiedAll": "Taulukko kopioitu",
+  "decimals": "Desimaalit: %1 (vaihda napsauttamalla)",
+  "linesCount": { "one": "%1 rivi", "other": "%1 riviä" },
+  "varsCount": { "one": "%1 muuttuja", "other": "%1 muuttujaa" },
   "standaloneHint": "Sisäänrakennettu tila · asenna Numbrero saadaksesi monilehtisen työpöytäsovelluksen",
   "tooltip": "Pikalaskin (oikea klikkaus avaa Numbreron)"
 }

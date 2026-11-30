@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.joonsp.numbrero",
   "name": "Numbrero",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": "Joonas Pajunen",
   "license": "MIT",
   "description": "Quick variable calculator popup and launcher for Numbrero",
@@ -22,6 +22,17 @@
       "scratchpad"
     ],
     "allowMultiple": false,
-    "defaultSection": "right"
+    "defaultSection": "right",
+    "defaults": {
+      "precision": 6
+    },
+    "schema": [
+      {
+        "key": "precision",
+        "type": "number",
+        "label": "Decimal places (2, 4, 6, or 8)",
+        "defaultValue": 6
+      }
+    ]
   }
 }

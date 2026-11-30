@@ -2,8 +2,12 @@
   "title": "Numbrero",
   "openApp": "App öffnen",
   "getApp": "Voll-App laden",
-  "placeholder": "apples = 3\noranges = 5\nfruits = apples + oranges",
+  "copyAll": "Alles kopieren",
   "copied": "Kopiert",
+  "copiedAll": "Blatt kopiert",
+  "decimals": "Dezimalstellen: %1 (klicken zum Wechseln)",
+  "linesCount": { "one": "%1 Zeile", "other": "%1 Zeilen" },
+  "varsCount": { "one": "%1 Variable", "other": "%1 Variablen" },
   "standaloneHint": "Integrierter Modus · Numbrero für die Desktop-App mit mehreren Blättern installieren",
   "tooltip": "Schnellrechner (Rechtsklick startet Numbrero)"
 }

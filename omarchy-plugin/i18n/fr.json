@@ -2,8 +2,12 @@
   "title": "Numbrero",
   "openApp": "Ouvrir l'app",
   "getApp": "Obtenir l'app",
-  "placeholder": "apples = 3\noranges = 5\nfruits = apples + oranges",
+  "copyAll": "Tout copier",
   "copied": "Copié",
+  "copiedAll": "Feuille copiée",
+  "decimals": "Décimales : %1 (cliquer pour changer)",
+  "linesCount": { "one": "%1 ligne", "other": "%1 lignes" },
+  "varsCount": { "one": "%1 variable", "other": "%1 variables" },
   "standaloneHint": "Mode intégré · installez Numbrero pour l'application multi-feuilles",
   "tooltip": "Calculatrice rapide (clic droit pour lancer Numbrero)"
 }

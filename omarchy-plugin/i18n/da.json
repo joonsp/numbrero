@@ -2,8 +2,12 @@
   "title": "Numbrero",
   "openApp": "Åbn app",
   "getApp": "Hent fuld app",
-  "placeholder": "apples = 3\noranges = 5\nfruits = apples + oranges",
+  "copyAll": "Kopiér alt",
   "copied": "Kopieret",
+  "copiedAll": "Ark kopieret",
+  "decimals": "Decimaler: %1 (klik for at skifte)",
+  "linesCount": { "one": "%1 linje", "other": "%1 linjer" },
+  "varsCount": { "one": "%1 variabel", "other": "%1 variabler" },
   "standaloneHint": "Indbygget tilstand · installér Numbrero for skrivebordsapp med flere ark",
   "tooltip": "Hurtig lommeregner (højreklik for at åbne Numbrero)"
 }

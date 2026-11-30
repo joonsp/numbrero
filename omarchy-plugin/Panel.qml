@@ -6,8 +6,9 @@ import qs.Commons as Commons
 import qs.Ui
 import "FallbackEngine.js" as FallbackEngine
 
-// Bar button + quick-calc popup powered by `numbrero eval --json` with a
-// pure-JS fallback evaluator when the native binary is not installed.
+// Bar button + split-gutter quick-calc popup. Evaluates locally via
+// FallbackEngine.js for zero-lag gutter alignment and probes `numbrero`
+// to toggle Open App vs Get Full App.
 Panel {
   id: root
   moduleName: "io.github.joonsp.numbrero"
@@ -19,34 +20,91 @@ Panel {
   readonly property color accent: Commons.Color.accent
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
 
-  property string scratchText: "apples = 3\noranges = 5\nfruits = apples + oranges"
+  readonly property int precision: {
+    var raw = Number(setting("precision", 6))
+    if (raw === 2 || raw === 4 || raw === 6 || raw === 8) return raw
+    return 6
+  }
+
+  property string scratchText:
+    "# Pantry\n" +
+    "apples = 3\n" +
+    "oranges = 5\n" +
+    "fruits = apples + oranges\n" +
+    "\n" +
+    "# Discount & Units\n" +
+    "subtotal = $148.50\n" +
+    "20% off subtotal\n" +
+    "5 km in mi\n" +
+    "255 in hex"
+
+  property var lineResults: []
   property var varChips: []
-  property string lastError: ""
-  property bool binaryMissing: false
+  property bool appInstalled: false
+  property bool appChecked: false
   property string copiedBanner: ""
-  property string pendingExpr: ""
-  property bool evalQueued: false
+  property int layoutRev: 0
 
   Commons.Translations {
     id: strings
     directory: Qt.resolvedUrl("i18n")
   }
 
+  function persistSettings(values) {
+    var entry = { id: root.moduleName }
+    for (var existing in root.settings) if (existing !== "id") entry[existing] = root.settings[existing]
+    for (var key in values) {
+      if (values[key] === undefined) delete entry[key]
+      else entry[key] = values[key]
+    }
+    root.settings = entry
+    if (root.bar && root.bar.shell && typeof root.bar.shell.updateEntryInline === "function")
+      root.bar.shell.updateEntryInline(root.moduleName, entry)
+  }
+
+  function cyclePrecision() {
+    var cur = root.precision
+    var next = cur < 4 ? 4 : (cur < 6 ? 6 : (cur < 8 ? 8 : 2))
+    persistSettings({ precision: next })
+    runEvaluation()
+  }
+
   function runEvaluation() {
     var bounded = scratchText.length > 8192 ? scratchText.slice(0, 8192) : scratchText
-    if (binaryMissing) {
-      applyEvalObject(FallbackEngine.evaluate(bounded))
-      return
+    var parsed = FallbackEngine.evaluate(bounded, root.precision)
+
+    var nextLines = []
+    var limit = Math.min(parsed.lines.length, 120)
+    for (var i = 0; i < limit; i++) {
+      var row = parsed.lines[i]
+      nextLines.push({
+        line: Number(row.line || (i + 1)),
+        charOffset: Number(row.charOffset || 0),
+        kind: String(row.kind || "empty"),
+        result: typeof row.result === "string" ? row.result.slice(0, 64) : "",
+        error: typeof row.error === "string" ? row.error.slice(0, 120) : ""
+      })
     }
-    if (evalProc.running) {
-      evalQueued = true
-      pendingExpr = bounded
-      return
+
+    var nextVars = []
+    var keys = Object.keys(parsed.variables || {})
+    var vLimit = Math.min(keys.length, 24)
+    for (var k = 0; k < vLimit; k++) {
+      var name = String(keys[k]).slice(0, 48)
+      var val = String(parsed.variables[keys[k]]).slice(0, 64)
+      nextVars.push({ name: name, value: val })
     }
-    pendingExpr = bounded
-    evalProc.sawExited = false
-    evalProc.command = ["numbrero", "eval", "-e", bounded, "--json"]
-    evalProc.running = true
+
+    lineResults = nextLines
+    varChips = nextVars
+    layoutRev += 1
+  }
+
+  function probeDesktopApp() {
+    if (probeProc.running) return
+    probeProc.sawExited = false
+    probeProc.command = ["numbrero", "--version"]
+    probeProc.running = true
   }
 
   function openDesktopApp() {
@@ -59,89 +117,50 @@ Panel {
     Quickshell.execDetached(["xdg-open", "https://github.com/joonsp/numbrero"])
   }
 
-  function copyValue(valueText) {
+  function copyValue(valueText, customBanner) {
     if (!valueText || valueText.length === 0)
       return
     Quickshell.execDetached(["wl-copy", String(valueText)])
-    copiedBanner = strings.t("copied")
+    copiedBanner = customBanner || strings.t("copied")
     copiedResetTimer.restart()
   }
 
-  function applyEvalObject(parsed) {
-    if (!parsed || typeof parsed !== "object")
-      return
-
-    var nextVars = []
-    if (parsed.variables && typeof parsed.variables === "object") {
-      var keys = Object.keys(parsed.variables)
-      var vLimit = Math.min(keys.length, 24)
-      for (var k = 0; k < vLimit; k++) {
-        var name = String(keys[k]).slice(0, 48)
-        var val = String(parsed.variables[keys[k]]).slice(0, 64)
-        nextVars.push({ name: name, value: val })
-      }
-    }
-
-    var errText = ""
-    var lastExprResult = ""
-    if (Array.isArray(parsed.lines)) {
-      var limit = Math.min(parsed.lines.length, 100)
-      for (var i = 0; i < limit; i++) {
-        var row = parsed.lines[i]
-        if (!row || typeof row !== "object")
-          continue
-        if (errText === "" && typeof row.error === "string" && row.error.length > 0)
-          errText = "Line " + String(Number(row.line || (i + 1))) + ": " + row.error.slice(0, 120)
-        if (row.kind === "expression" && typeof row.result === "string" && row.result.length > 0)
-          lastExprResult = row.result.slice(0, 64)
-        else if (row.kind === "assignment")
-          lastExprResult = ""
-      }
-    }
-
-    if (lastExprResult.length > 0)
-      nextVars.push({ name: "=", value: lastExprResult })
-
-    varChips = nextVars
-    lastError = errText
+  function copyAllWithResults() {
+    var bounded = scratchText.length > 8192 ? scratchText.slice(0, 8192) : scratchText
+    var formatted = FallbackEngine.formatSheetWithResults(bounded, root.precision)
+    copyValue(formatted, strings.t("copiedAll"))
   }
 
-  function parseEvalOutput(raw, exitCode) {
-    if (!raw || raw.length === 0 || raw.length > 65536) {
-      if (exitCode !== 0 && (!raw || raw.trim().length === 0)) {
-        binaryMissing = true
-        applyEvalObject(FallbackEngine.evaluate(pendingExpr))
-      }
-      return
-    }
-    binaryMissing = false
-    try {
-      applyEvalObject(JSON.parse(raw))
-    } catch (e) {
-      // Ignore malformed partial output
-    }
+  function lineY(editorItem, charOffset, rev) {
+    void(rev)
+    if (!editorItem) return 0
+    var pos = Math.max(0, Math.min(charOffset, editorItem.length))
+    return editorItem.positionToRectangle(pos).y
+  }
+
+  function lineHeight(editorItem, charOffset, rev) {
+    void(rev)
+    if (!editorItem) return Style.space(20)
+    var pos = Math.max(0, Math.min(charOffset, editorItem.length))
+    return Math.max(Style.space(20), editorItem.positionToRectangle(pos).height)
   }
 
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
+  onPrecisionChanged: if (opened) runEvaluation()
+
   onOpenedChanged: {
     if (opened) {
-      binaryMissing = false
       panel.ensureContent()
+      probeDesktopApp()
       runEvaluation()
       Qt.callLater(function() {
+        root.layoutRev += 1
         if (panel.loadedContent && panel.loadedContent.scratchInput)
           panel.loadedContent.scratchInput.forceActiveFocus()
       })
     }
-  }
-
-  Timer {
-    id: debounceTimer
-    interval: 120
-    repeat: false
-    onTriggered: root.runEvaluation()
   }
 
   Timer {
@@ -152,26 +171,17 @@ Panel {
   }
 
   Process {
-    id: evalProc
-    property string capturedOut: ""
+    id: probeProc
     property bool sawExited: false
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: evalProc.capturedOut = text
-    }
     onExited: function(code) {
-      evalProc.sawExited = true
-      root.parseEvalOutput(evalProc.capturedOut, code)
-      evalProc.capturedOut = ""
-      if (root.evalQueued) {
-        root.evalQueued = false
-        root.runEvaluation()
-      }
+      probeProc.sawExited = true
+      root.appInstalled = (code === 0)
+      root.appChecked = true
     }
     onRunningChanged: {
       if (!running && !sawExited) {
-        root.binaryMissing = true
-        root.applyEvalObject(FallbackEngine.evaluate(root.pendingExpr))
+        root.appInstalled = false
+        root.appChecked = true
       }
     }
   }
@@ -199,8 +209,8 @@ Panel {
     }
     onPressed: function(b) {
       if (b === Qt.RightButton) {
-        if (root.binaryMissing) root.openRepoPage()
-        else root.openDesktopApp()
+        if (!root.appChecked || root.appInstalled) root.openDesktopApp()
+        else root.openRepoPage()
       } else {
         root.toggle()
       }
@@ -214,7 +224,7 @@ Panel {
     bar: root.bar
     open: root.opened
     focusTarget: panel.loadedContent ? panel.loadedContent.scratchInput : panel.loadedContent
-    contentWidth: panel.fittedContentWidth(Style.space(380))
+    contentWidth: panel.fittedContentWidth(Style.space(480))
     contentHeight: panel.fittedContentHeight(panel.loadedContentHeight)
 
     content: PanelKeyCatcher {
@@ -235,7 +245,7 @@ Panel {
         // Header
         Item {
           width: parent.width
-          implicitHeight: Math.max(titleRow.implicitHeight, openBtn.implicitHeight)
+          implicitHeight: Math.max(titleRow.implicitHeight, headerActions.implicitHeight)
 
           Row {
             id: titleRow
@@ -273,56 +283,167 @@ Panel {
             }
           }
 
-          Button {
-            id: openBtn
+          Row {
+            id: headerActions
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
-            text: root.binaryMissing ? strings.t("getApp") : strings.t("openApp")
-            onClicked: {
-              if (root.binaryMissing) root.openRepoPage()
-              else root.openDesktopApp()
+            spacing: Style.space(6)
+
+            Button {
+              text: strings.t("copyAll")
+              onClicked: root.copyAllWithResults()
+            }
+
+            Button {
+              text: (root.appChecked && !root.appInstalled) ? strings.t("getApp") : strings.t("openApp")
+              onClicked: {
+                if (root.appChecked && !root.appInstalled) root.openRepoPage()
+                else root.openDesktopApp()
+              }
             }
           }
         }
 
-        // Scratchpad input
+        // Split REPL worksheet + live aligned results gutter
         BorderSurface {
           width: parent.width
-          implicitHeight: Math.max(Style.space(110), Math.min(Style.space(220), scratchInput.contentHeight + Style.space(16)))
-          color: Qt.rgba(0, 0, 0, 0.25)
+          implicitHeight: Math.max(Style.space(180), Math.min(Style.space(340), scratchInput.contentHeight + Style.space(24)))
+          color: Qt.rgba(0, 0, 0, 0.28)
           radius: Style.cornerRadius
           borderSpec: Border.controlSpec("normal", root.foreground, root.accent)
 
           Flickable {
+            id: sheetFlick
             anchors.fill: parent
-            anchors.margins: Style.space(8)
+            anchors.margins: Style.space(2)
             clip: true
             contentWidth: width
-            contentHeight: scratchInput.contentHeight
+            contentHeight: Math.max(height, scratchInput.contentHeight + Style.space(20))
             boundsBehavior: Flickable.StopAtBounds
 
+            readonly property int gutterWidth: Math.max(Style.space(120), Math.round(width * 0.34))
+
+            // Active cursor line highlight across both panes
+            Rectangle {
+              x: 0
+              y: scratchInput.y + scratchInput.cursorRectangle.y
+              width: sheetFlick.width
+              height: Math.max(Style.space(20), scratchInput.cursorRectangle.height)
+              color: Qt.rgba(1, 1, 1, 0.04)
+              visible: scratchInput.activeFocus
+            }
+
+            // Vertical hairline separator
+            Rectangle {
+              x: sheetFlick.width - sheetFlick.gutterWidth
+              y: 0
+              width: 1
+              height: sheetFlick.contentHeight
+              color: Qt.rgba(1, 1, 1, 0.08)
+            }
+
+            // Left pane: plain-text math scratchpad
             TextEdit {
               id: scratchInput
-              width: parent.width
-              height: Math.max(parent.height, contentHeight)
+              x: Style.space(10)
+              y: Style.space(8)
+              width: Math.max(Style.space(120), sheetFlick.width - sheetFlick.gutterWidth - Style.space(18))
+              height: Math.max(sheetFlick.height - Style.space(16), contentHeight)
               wrapMode: TextEdit.Wrap
               selectByMouse: true
               text: root.scratchText
               color: root.foreground
+              selectionColor: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.25)
+              selectedTextColor: root.foreground
               font.family: "monospace"
               font.pixelSize: Style.font.body
+
+              function ensureCursorVisible() {
+                var rect = cursorRectangle
+                var top = y + rect.y
+                var bottom = top + rect.height
+                if (top < sheetFlick.contentY + Style.space(8))
+                  sheetFlick.contentY = Math.max(0, top - Style.space(8))
+                else if (bottom > sheetFlick.contentY + sheetFlick.height - Style.space(8))
+                  sheetFlick.contentY = Math.max(0, bottom - sheetFlick.height + Style.space(8))
+              }
+
               onTextChanged: {
                 if (root.scratchText !== text) {
                   root.scratchText = text
-                  debounceTimer.restart()
+                  root.runEvaluation()
+                }
+                root.layoutRev += 1
+              }
+              onWidthChanged: root.layoutRev += 1
+              onContentHeightChanged: root.layoutRev += 1
+              onCursorRectangleChanged: ensureCursorVisible()
+              Keys.onEscapePressed: root.close()
+            }
+
+            // Right pane: aligned live results gutter
+            Item {
+              id: gutter
+              x: sheetFlick.width - sheetFlick.gutterWidth + 1
+              y: scratchInput.y
+              width: sheetFlick.gutterWidth - 1
+              height: scratchInput.height
+
+              Repeater {
+                model: root.lineResults
+
+                Item {
+                  required property var modelData
+                  readonly property bool hasResult: modelData.result.length > 0
+                  readonly property bool hasError: modelData.error.length > 0
+
+                  x: 0
+                  y: root.lineY(scratchInput, modelData.charOffset, root.layoutRev)
+                  width: gutter.width
+                  height: root.lineHeight(scratchInput, modelData.charOffset, root.layoutRev)
+
+                  Rectangle {
+                    anchors.fill: parent
+                    anchors.leftMargin: Style.space(4)
+                    anchors.rightMargin: Style.space(4)
+                    radius: Style.cornerRadius
+                    color: rowHover.hovered && hasResult ? Qt.rgba(1, 1, 1, 0.06) : "transparent"
+                  }
+
+                  Text {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.leftMargin: Style.space(8)
+                    anchors.rightMargin: Style.space(10)
+                    anchors.verticalCenter: parent.verticalCenter
+                    horizontalAlignment: Text.AlignRight
+                    elide: Text.ElideRight
+                    textFormat: Text.PlainText
+                    text: hasError ? modelData.error : modelData.result
+                    font.family: "monospace"
+                    font.pixelSize: Style.font.body
+                    font.weight: modelData.kind === "expression" ? Font.Medium : Font.Normal
+                    color: hasError ? (bar ? bar.urgent : "#F87171")
+                         : (modelData.kind === "assignment"
+                            ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.85)
+                            : root.accent)
+                  }
+
+                  HoverHandler { id: rowHover }
+
+                  MouseArea {
+                    anchors.fill: parent
+                    enabled: hasResult
+                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: root.copyValue(modelData.result)
+                  }
                 }
               }
-              Keys.onEscapePressed: root.close()
             }
           }
         }
 
-        // Variable & result chips
+        // Variable chips strip
         Flow {
           width: parent.width
           spacing: Style.space(6)
@@ -343,10 +464,10 @@ Panel {
                 id: chipText
                 anchors.centerIn: parent
                 textFormat: Text.PlainText
-                text: modelData.name === "=" ? ("= " + modelData.value) : (modelData.name + " = " + modelData.value)
+                text: modelData.name + " = " + modelData.value
                 font.family: "monospace"
                 font.pixelSize: Style.font.caption
-                color: modelData.name === "=" ? root.accent : root.foreground
+                color: root.foreground
               }
 
               MouseArea {
@@ -358,26 +479,40 @@ Panel {
           }
         }
 
-        Text {
-          visible: root.lastError.length > 0
+        // Footer: line/variable counts or standalone hint + precision toggle
+        Item {
           width: parent.width
-          wrapMode: Text.Wrap
-          textFormat: Text.PlainText
-          text: root.lastError
-          font.family: "monospace"
-          font.pixelSize: Style.font.caption
-          color: bar ? bar.urgent : "#F87171"
-        }
+          implicitHeight: Math.max(footerInfo.implicitHeight, precBtn.implicitHeight)
 
-        Text {
-          visible: root.binaryMissing
-          width: parent.width
-          wrapMode: Text.Wrap
-          textFormat: Text.PlainText
-          text: strings.t("standaloneHint")
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.caption
-          color: root.dim
+          Text {
+            id: footerInfo
+            anchors.left: parent.left
+            anchors.right: precBtn.left
+            anchors.rightMargin: Style.space(8)
+            anchors.verticalCenter: parent.verticalCenter
+            elide: Text.ElideRight
+            textFormat: Text.PlainText
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            color: root.dim
+            text: (root.appChecked && !root.appInstalled)
+              ? strings.t("standaloneHint")
+              : (strings.tn("linesCount", root.lineResults.length).arg(Commons.I18n.formatNumber(root.lineResults.length))
+                 + "  ·  "
+                 + strings.tn("varsCount", root.varChips.length).arg(Commons.I18n.formatNumber(root.varChips.length)))
+          }
+
+          Button {
+            id: precBtn
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            text: "." + Commons.I18n.formatNumber(root.precision)
+            tooltipText: strings.t("decimals").arg(Commons.I18n.formatNumber(root.precision))
+            horizontalPadding: Style.space(8)
+            verticalPadding: Style.space(3)
+            fontSize: Style.font.caption
+            onClicked: root.cyclePrecision()
+          }
         }
       }
     }
